@@ -113,14 +113,16 @@ export default function WorkshopDetailsScreen({ navigation }) {
                                     </View>
                                 </View>
                             </View>
-                            <TouchableOpacity 
-                                style={[styles.switchBtn, user?.plan === 'PRO' ? styles.switchBtnFree : styles.switchBtnPro]} 
-                                onPress={() => navigation.navigate('UpgradePlan')}
-                            >
-                                <Text style={styles.switchBtnText}>
-                                    {user?.plan === 'PRO' ? 'Manage Plan' : 'Upgrade to PRO'}
-                                </Text>
-                            </TouchableOpacity>
+                            {isOwner && (
+                                <TouchableOpacity 
+                                    style={[styles.switchBtn, user?.plan === 'PRO' ? styles.switchBtnFree : styles.switchBtnPro]} 
+                                    onPress={() => navigation.navigate('UpgradePlan')}
+                                >
+                                    <Text style={styles.switchBtnText}>
+                                        {user?.plan === 'PRO' ? 'Manage Plan' : 'Upgrade to PRO'}
+                                    </Text>
+                                </TouchableOpacity>
+                            )}
                         </View>
                         <Text style={styles.planDesc}>
                             {user?.plan === 'PRO' 

@@ -1,4 +1,4 @@
-import React, { useState, useRef, useCallback } from 'react';
+import React, { useState, useRef, useCallback, useEffect } from 'react';
 import {
     View, Text, StyleSheet, TouchableOpacity,
     ScrollView, ActivityIndicator, Alert, Modal, Platform
@@ -292,7 +292,20 @@ export default function UpgradePlanScreen({ navigation }) {
     }, [verifyPayment]);
 
     const isPro = user?.plan === 'PRO';
-    const priceLabel = '₹999';
+
+    const [priceLabel, setPriceLabel] = useState(null)
+
+    // fetch price from backend
+    useEffect(() => {
+        api.get('/app-config')
+            .then(({ data }) => {
+                setPriceLabel(data.PRO_PLAN_PRICE);
+            })
+            .catch(err => toast.error('Failed to load price'));
+    }, []);
+
+
+    //const priceLabel = '₹999';
 
     return (
         <SafeAreaView style={styles.safe}>
@@ -312,7 +325,7 @@ export default function UpgradePlanScreen({ navigation }) {
                         <View>
                             <Text style={styles.planName}>PRO PLAN</Text>
                             <View style={styles.priceContainer}>
-                                <Text style={styles.planPrice}>{priceLabel}<Text style={styles.planPeriod}>/year</Text></Text>
+                                <Text style={styles.planPrice}>₹{priceLabel}<Text style={styles.planPeriod}>/year</Text></Text>
                             </View>
                         </View>
                         <View style={styles.proBadge}><Text style={styles.proBadgeText}>BEST VALUE</Text></View>

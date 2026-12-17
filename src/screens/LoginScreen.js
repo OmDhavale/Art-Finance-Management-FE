@@ -5,6 +5,7 @@ import {
     Animated, StatusBar, Image,
 } from 'react-native';
 import { useAuth } from '../context/AuthContext';
+import { MANAGER_ACCESS_ERROR_CODES } from '../api/api';
 import { Feather } from '@expo/vector-icons';
 import InputField from '../components/InputField';
 import PrimaryButton from '../components/PrimaryButton';
@@ -24,7 +25,7 @@ function LogoIcon() {
 }
 
 export default function LoginScreen({ navigation }) {
-    const { login } = useAuth();
+    const { login, showAuthNotice } = useAuth();
     const [phone, setPhone] = useState('');
     const [password, setPassword] = useState('');
     const [showPassword, setShowPassword] = useState(false);
@@ -49,7 +50,13 @@ export default function LoginScreen({ navigation }) {
         try {
             await login(phone.trim(), password);
         } catch (err) {
-            toast.error(err?.response?.data?.message || 'Login failed. Please try again.', 'Login Failed');
+            const code = err?.response?.data?.code;
+            const message = err?.response?.data?.message;
+            if (MANAGER_ACCESS_ERROR_CODES.has(code)) {
+                showAuthNotice({ code, message });
+            } else {
+                toast.error(message || 'Login failed. Please try again.', 'Login Failed');
+            }
         } finally {
             setLoading(false);
         }
