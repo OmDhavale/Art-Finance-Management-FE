@@ -1,7 +1,7 @@
 import React, { useState, useRef, useCallback, useEffect } from 'react';
 import {
     View, Text, StyleSheet, TouchableOpacity,
-    ScrollView, ActivityIndicator, Alert, Modal, Platform
+    ScrollView, ActivityIndicator, Alert, Modal, Platform, Linking, AppState
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
@@ -157,36 +157,77 @@ export default function UpgradePlanScreen({ navigation }) {
     const [checkoutHTML, setCheckoutHTML] = useState('');
     const isVerifying = useRef(false);
 
+    const syncBillingStatus = useCallback(async () => {
+        try {
+            const { data: statusRes } = await api.get('/billing/status');
+            const billingData = statusRes?.data;
+            if (billingData?.plan === 'PRO') {
+                setShowCheckout(false);
+                const updatedUser = { ...(user || {}), ...billingData };
+                await storage.setItem('user', JSON.stringify(updatedUser));
+                setUser(updatedUser);
+                toast.success('PRO activated successfully!');
+                navigation.goBack();
+                return true;
+            }
+        } catch {
+            // Silent fallback check
+        }
+        return false;
+    }, [navigation, setUser, user]);
+
     const verifyPayment = useCallback(async ({ razorpay_order_id, razorpay_payment_id, razorpay_signature }) => {
         if (isVerifying.current) return;
         isVerifying.current = true;
         setShowCheckout(false);
         setLoading(true);
 
-        try {
-            const { data: verifyRes } = await api.post('/billing/razorpay/verify-payment', {
-                razorpay_order_id,
-                razorpay_payment_id,
-                razorpay_signature,
-            });
+        const maxAttempts = 3;
+        let lastError = null;
 
-            if (!verifyRes?.success || !verifyRes?.data?.user) {
-                throw new Error(verifyRes?.message || 'Payment verification pending.');
+        try {
+            for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+                try {
+                    const { data: verifyRes } = await api.post('/billing/razorpay/verify-payment', {
+                        razorpay_order_id,
+                        razorpay_payment_id,
+                        razorpay_signature,
+                    });
+
+                    if (!verifyRes?.success || !verifyRes?.data?.user) {
+                        throw new Error(verifyRes?.message || 'Payment verification pending.');
+                    }
+
+                    const updatedUser = verifyRes.data.user;
+                    await storage.setItem('user', JSON.stringify(updatedUser));
+                    setUser(updatedUser);
+                    toast.success('PRO activated successfully!');
+                    navigation.goBack();
+                    return;
+                } catch (error) {
+                    lastError = error;
+                    const status = error?.response?.status;
+                    // Do not retry 4xx client/signature errors; only retry network or 5xx errors
+                    if (status && status >= 400 && status < 500) {
+                        break;
+                    }
+                    if (attempt < maxAttempts) {
+                        await new Promise((resolve) => setTimeout(resolve, 1500));
+                    }
+                }
             }
 
-            const updatedUser = verifyRes.data.user;
-            await storage.setItem('user', JSON.stringify(updatedUser));
-            setUser(updatedUser);
-            toast.success('PRO activated successfully!');
-            navigation.goBack();
-        } catch (error) {
-            const message = error.response?.data?.message || error.message || 'Could not verify your payment.';
-            toast.error(message);
+            // Fallback: check if the server-side Razorpay webhook already activated PRO
+            const activatedViaWebhook = await syncBillingStatus();
+            if (!activatedViaWebhook) {
+                const message = lastError?.response?.data?.message || lastError?.message || 'Could not verify your payment.';
+                toast.error(message);
+            }
         } finally {
             setLoading(false);
             isVerifying.current = false;
         }
-    }, [navigation, setUser]);
+    }, [navigation, setUser, syncBillingStatus]);
 
     /**
      * Step 1: Call backend to create a Razorpay order, then open checkout:
@@ -285,11 +326,45 @@ export default function UpgradePlanScreen({ navigation }) {
             toast.error(description);
         } else if (parsed.type === 'PAYMENT_DISMISSED') {
             setShowCheckout(false);
+            syncBillingStatus();
         } else if (parsed.type === 'PAYMENT_ERROR') {
             setShowCheckout(false);
             toast.error(parsed.data?.message || 'Could not open payment gateway.');
         }
-    }, [verifyPayment]);
+    }, [syncBillingStatus, verifyPayment]);
+
+    const closeCheckoutModal = useCallback(() => {
+        setShowCheckout(false);
+        syncBillingStatus();
+    }, [syncBillingStatus]);
+
+    // On Android, when returning from an external UPI app (GPay/PhonePe/Paytm) while checkout is open,
+    // check billing status in case the webhook already activated PRO.
+    useEffect(() => {
+        if (Platform.OS === 'web' || !showCheckout) return;
+        let appState = AppState.currentState;
+        const sub = AppState.addEventListener('change', (nextState) => {
+            if (/inactive|background/.test(appState) && nextState === 'active') {
+                setTimeout(() => {
+                    if (!isVerifying.current) {
+                        syncBillingStatus();
+                    }
+                }, 1500);
+            }
+            appState = nextState;
+        });
+        return () => sub?.remove();
+    }, [showCheckout, syncBillingStatus]);
+
+    const handleShouldStartLoad = useCallback((request) => {
+        const url = request?.url || '';
+        const isHttp = url.startsWith('http://') || url.startsWith('https://') || url.startsWith('about:') || url.startsWith('data:');
+        if (!isHttp) {
+            Linking.openURL(url).catch(() => {});
+            return false;
+        }
+        return true;
+    }, []);
 
     const isPro = user?.plan === 'PRO';
 
@@ -389,12 +464,12 @@ export default function UpgradePlanScreen({ navigation }) {
                 <Modal
                     visible={showCheckout}
                     animationType="slide"
-                    onRequestClose={() => setShowCheckout(false)}
+                    onRequestClose={closeCheckoutModal}
                     transparent={false}
                 >
                     <SafeAreaView style={styles.modalSafe}>
                         <View style={styles.modalHeader}>
-                            <TouchableOpacity onPress={() => setShowCheckout(false)} style={styles.modalClose}>
+                            <TouchableOpacity onPress={closeCheckoutModal} style={styles.modalClose}>
                                 <Feather name="x" size={22} color={Colors.textPrimary} />
                             </TouchableOpacity>
                             <Text style={styles.modalTitle}>Complete Payment</Text>
@@ -402,10 +477,14 @@ export default function UpgradePlanScreen({ navigation }) {
                         </View>
                         <WebView
                             originWhitelist={['*']}
-                            source={{ html: checkoutHTML }}
+                            source={{ html: checkoutHTML, baseUrl: 'https://checkout.razorpay.com' }}
                             onMessage={handleWebViewMessage}
+                            onShouldStartLoadWithRequest={handleShouldStartLoad}
                             javaScriptEnabled
                             domStorageEnabled
+                            thirdPartyCookiesEnabled
+                            mixedContentMode="compatibility"
+                            setSupportMultipleWindows={false}
                             startInLoadingState
                             renderLoading={() => (
                                 <View style={styles.webviewLoader}>
